@@ -85,6 +85,7 @@ class BobbySettingsActivity : Activity() {
     private lateinit var microphoneButton: Button
     private lateinit var testInput: EditText
     private lateinit var goToDictationButton: Button
+    private lateinit var disabledAppsButton: Button
 
     // --- Dictation-mode views ----------------------------------------------
     private lateinit var dictationContainer: LinearLayout
@@ -509,14 +510,91 @@ class BobbySettingsActivity : Activity() {
             }
         }
 
+        val privacyTitle = TextView(this).apply {
+            text = getString(R.string.bobby_privacy_title)
+            textSize = 18f
+            setTextColor(getColor(R.color.bobby_settings_text))
+            setTypeface(Typeface.create("sans-serif", Typeface.BOLD))
+        }
+        val privacySubtitle = TextView(this).apply {
+            text = getString(R.string.bobby_privacy_subtitle)
+            textSize = 14f
+            setTextColor(getColor(R.color.bobby_settings_text_muted))
+        }
+        disabledAppsButton = pillButton(
+            "Turn voice off per app",
+            primary = false,
+            muted = true
+        ).apply {
+            setOnClickListener { showDisabledAppsManager() }
+        }
+        val privacyCard = airCard().apply {
+            addChild(privacyTitle)
+            addChild(privacySubtitle, topMarginDp = 4)
+            addChild(disabledAppsButton, topMarginDp = 14)
+        }
+
         container.addChild(title)
         container.addChild(setupStatus, topMarginDp = 4)
         container.addChild(tryCard, topMarginDp = 16)
         container.addChild(setupCard, topMarginDp = 16)
         container.addChild(cloudflareCard, topMarginDp = 16)
         container.addChild(contentCard, topMarginDp = 16)
+        container.addChild(privacyCard, topMarginDp = 16)
         container.addChild(goToDictationButton, topMarginDp = 20)
         return container
+    }
+
+    /**
+     * Lists apps the user has silenced voice in, and lets them add another by
+     * package name.
+     *
+     * Deliberately not an app picker: enumerating installed apps needs
+     * QUERY_ALL_PACKAGES, a permission that would let the keyboard see the
+     * user's whole app list. That is a bad trade for a privacy feature.
+     */
+    private fun showDisabledAppsManager() {
+        val disabled = BobbyDisabledApps.packages(preferences).sorted()
+        val items = disabled.toTypedArray()
+
+        AlertDialog.Builder(this)
+            .setTitle(getString(R.string.bobby_disabled_apps_title))
+            .setItems(items) { _, index ->
+                val packageName = items[index]
+                BobbyDisabledApps.setDisabled(preferences, packageName, false)
+                Toast.makeText(this, "Voice back on in $packageName", Toast.LENGTH_SHORT).show()
+            }
+            .setMessage(
+                if (disabled.isEmpty()) {
+                    getString(R.string.bobby_disabled_apps_empty)
+                } else {
+                    getString(R.string.bobby_disabled_apps_hint)
+                }
+            )
+            .setPositiveButton(getString(R.string.bobby_disabled_apps_add)) { _, _ ->
+                promptForDisabledApp()
+            }
+            .setNegativeButton(getString(R.string.bobby_done_label), null)
+            .show()
+    }
+
+    private fun promptForDisabledApp() {
+        val input = airInput("com.example.app").apply {
+            inputType = InputType.TYPE_CLASS_TEXT
+        }
+
+        AlertDialog.Builder(this)
+            .setTitle(getString(R.string.bobby_disabled_apps_add))
+            .setMessage(getString(R.string.bobby_disabled_apps_add_hint))
+            .setView(input)
+            .setPositiveButton(getString(R.string.bobby_disabled_apps_confirm)) { _, _ ->
+                val packageName = input.text.toString().trim()
+                if (packageName.isEmpty()) return@setPositiveButton
+                BobbyDisabledApps.setDisabled(preferences, packageName, true)
+                Toast.makeText(this, "Voice is off in $packageName", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton(getString(R.string.bobby_cancel_label), null)
+            .show()
     }
 
     // =====================================================================
