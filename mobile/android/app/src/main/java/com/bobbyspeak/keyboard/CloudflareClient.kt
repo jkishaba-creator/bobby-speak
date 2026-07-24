@@ -298,8 +298,10 @@ private class UrlConnectionCloudflareTransport : CloudflareTransport {
             setRequestProperty("Content-Type", "application/json")
             setRequestProperty("Accept", "application/json")
             doOutput = true
+            // A dictation that has not come back within this long is not
+            // worth waiting for — the user is staring at a disabled mic.
             connectTimeout = 15_000
-            readTimeout = 60_000
+            readTimeout = 25_000
         }
 
         return try {

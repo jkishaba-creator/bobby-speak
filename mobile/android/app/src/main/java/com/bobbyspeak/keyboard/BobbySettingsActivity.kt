@@ -107,6 +107,7 @@ class BobbySettingsActivity : Activity() {
     private var audioRecord: AudioRecord? = null
     private var recordingJob: Job? = null
     private var processingJob: Job? = null
+    private var transformJob: Job? = null
     private val sampleRate = 16000
     private var pcmOutputStream: ByteArrayOutputStream? = null
     @Volatile
@@ -1687,9 +1688,16 @@ class BobbySettingsActivity : Activity() {
             renderDictation(ImeVoicePhase.ERROR, "Connect Cloudflare credentials first")
             return
         }
+        // Two transforms in flight would race: both rewrite currentTranscript
+        // and both record an undo entry against the same "before" text, so
+        // whichever landed last would win and the undo would be wrong.
+        if (transformJob?.isActive == true || processingJob?.isActive == true) {
+            Toast.makeText(this, "Bobby is still working", Toast.LENGTH_SHORT).show()
+            return
+        }
 
         renderDictation(ImeVoicePhase.PROCESSING, "Transforming…")
-        activityScope.launch {
+        transformJob = activityScope.launch {
             val result = withContext(Dispatchers.IO) {
                 cloudflareClient.runAction(
                     credentials = credentials,
@@ -1865,6 +1873,8 @@ class BobbySettingsActivity : Activity() {
         cancelActiveRecording()
         processingJob?.cancel()
         processingJob = null
+        transformJob?.cancel()
+        transformJob = null
         cancelTranscriptReveal()
         if (::orbView.isInitialized) orbView.setPhase(ImeVoicePhase.IDLE)
     }

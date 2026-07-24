@@ -54,6 +54,8 @@ class BobbyInputMethodService : InputMethodService() {
     private var voicePhase = ImeVoicePhase.IDLE
     private var isSensitiveField = false
     private var isVoiceDisabledHere = false
+    /** A take was cut short by the keyboard closing; explain on the next open. */
+    private var wasInterrupted = false
     private var successResetJob: Job? = null
     private val preferences by lazy {
         BobbySecurePreferences.open(this)
@@ -103,6 +105,14 @@ class BobbyInputMethodService : InputMethodService() {
         isVoiceDisabledHere = BobbyDisabledApps.isDisabled(preferences, info?.packageName)
         if (isSensitiveField || isVoiceDisabledHere) cancelPendingDictation()
         keyboardController?.setShifted(shouldStartShifted(info))
+
+        val interrupted = wasInterrupted
+        wasInterrupted = false
+        if (interrupted && !restarting && !isSensitiveField && !isVoiceDisabledHere) {
+            renderVoicePhase(ImeVoicePhase.ERROR, "Dictation stopped. Tap to try again")
+            return
+        }
+
         renderVoicePhase(
             activeVoicePhase(
                 isRecording = isRecording,
@@ -118,6 +128,9 @@ class BobbyInputMethodService : InputMethodService() {
 
     override fun onFinishInputView(finishingInput: Boolean) {
         // Never keep recording after the visible stop control leaves screen.
+        // Remember an interrupted take so the next open can explain itself
+        // rather than showing a blank IDLE, as if nothing had happened.
+        wasInterrupted = isRecording || processingJob?.isActive == true
         cancelPendingDictation()
         super.onFinishInputView(finishingInput)
     }
@@ -198,6 +211,7 @@ class BobbyInputMethodService : InputMethodService() {
         when (action) {
             ImeVoiceAction.START -> startDictation()
             ImeVoiceAction.STOP -> stopDictation()
+            ImeVoiceAction.CANCEL -> cancelDictation()
             ImeVoiceAction.OPEN_SETUP -> openVoiceSetup()
             ImeVoiceAction.NONE -> Unit
         }
@@ -566,6 +580,13 @@ class BobbyInputMethodService : InputMethodService() {
                 renderVoicePhase(ImeVoicePhase.SUCCESS)
             }
         }
+    }
+
+    /** User-initiated escape from a transcription that is taking too long. */
+    private fun cancelDictation() {
+        cancelPendingDictation()
+        wasInterrupted = false
+        renderVoicePhase(ImeVoicePhase.IDLE)
     }
 
     /**

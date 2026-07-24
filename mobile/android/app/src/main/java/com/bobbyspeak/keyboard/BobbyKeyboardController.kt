@@ -168,9 +168,9 @@ class BobbyKeyboardController(
         voiceState = state
         statusLabel.text = state.message
         statusLabel.setTextColor(context.getColor(statusColor(state.tone)))
-        progress.visibility = if (
-            state.tone == ImeVoiceTone.NEUTRAL && state.micAction == ImeVoiceAction.NONE
-        ) {
+        // NEUTRAL is only ever the processing state, and the mic now offers
+        // cancel there, so the spinner keys off the tone alone.
+        progress.visibility = if (state.tone == ImeVoiceTone.NEUTRAL) {
             View.VISIBLE
         } else {
             View.GONE
@@ -199,6 +199,7 @@ class BobbyKeyboardController(
             when (state.micAction) {
                 ImeVoiceAction.START -> R.string.bobby_start_voice
                 ImeVoiceAction.STOP -> R.string.bobby_stop_voice
+                ImeVoiceAction.CANCEL -> R.string.bobby_cancel_voice
                 ImeVoiceAction.OPEN_SETUP -> R.string.bobby_setup_voice
                 ImeVoiceAction.NONE -> R.string.bobby_voice_unavailable
             }

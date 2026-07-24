@@ -28,6 +28,8 @@ enum class ImeSetupRequirement {
 enum class ImeVoiceAction {
     START,
     STOP,
+    /** Abandon an in-flight transcription instead of waiting it out. */
+    CANCEL,
     OPEN_SETUP,
     NONE
 }
@@ -112,10 +114,13 @@ data class ImeUiState(
                     micEnabled = true,
                     tone = ImeVoiceTone.RECORDING
                 )
+                // Two network calls run back to back here. Leaving the only
+                // control dead for that whole stretch reads as a hang, so the
+                // mic becomes a way out.
                 ImeVoicePhase.PROCESSING -> ImeUiState(
-                    message = "Writing…",
-                    micAction = ImeVoiceAction.NONE,
-                    micEnabled = false,
+                    message = "Writing… tap to cancel",
+                    micAction = ImeVoiceAction.CANCEL,
+                    micEnabled = true,
                     tone = ImeVoiceTone.NEUTRAL
                 )
                 ImeVoicePhase.SUCCESS -> ImeUiState(

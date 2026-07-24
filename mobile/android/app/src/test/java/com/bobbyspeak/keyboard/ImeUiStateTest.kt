@@ -37,12 +37,48 @@ class ImeUiStateTest {
     }
 
     @Test
-    fun `processing explains the short wait and prevents duplicate taps`() {
+    fun `processing explains the wait and offers a way out`() {
         val state = ImeUiState.resolve(phase = ImeVoicePhase.PROCESSING)
 
-        assertEquals("Writing\u2026", state.message)
+        // Transcribe and format run back to back; a dead control for that
+        // whole stretch is indistinguishable from a hang.
+        assertEquals("Writing\u2026 tap to cancel", state.message)
+        assertEquals(ImeVoiceAction.CANCEL, state.micAction)
+        assertTrue(state.micEnabled)
+    }
+
+    @Test
+    fun `voice can be turned off for a chosen app`() {
+        val state = ImeUiState.resolve(
+            phase = ImeVoicePhase.IDLE,
+            isVoiceDisabledHere = true
+        )
+
+        assertEquals("Voice is off in this app", state.message)
         assertEquals(ImeVoiceAction.NONE, state.micAction)
         assertFalse(state.micEnabled)
+    }
+
+    @Test
+    fun `a disabled app does not nag about unfinished setup`() {
+        val state = ImeUiState.resolve(
+            phase = ImeVoicePhase.IDLE,
+            setupRequirement = ImeSetupRequirement.CLOUDFLARE,
+            isVoiceDisabledHere = true
+        )
+
+        assertEquals("Voice is off in this app", state.message)
+    }
+
+    @Test
+    fun `password fields win over a per-app disable`() {
+        val state = ImeUiState.resolve(
+            phase = ImeVoicePhase.IDLE,
+            isSensitiveField = true,
+            isVoiceDisabledHere = true
+        )
+
+        assertEquals("Voice is off in password fields", state.message)
     }
 
     @Test

@@ -176,6 +176,13 @@ class BobbyOrbView @JvmOverloads constructor(
     private var driftProgress = 0f
     private var driftAnimator: ValueAnimator? = null
 
+    // Shader and filter state rebuilt only when the view size changes, not on
+    // every frame — this view redraws on a software layer.
+    private var cachedRingDash: DashPathEffect? = null
+    private var cachedRingUnit = Float.NaN
+    private var cachedBlurFilter: BlurMaskFilter? = null
+    private var cachedBlurRadius = Float.NaN
+
     init {
         isClickable = true
         isFocusable = true
@@ -266,10 +273,16 @@ class BobbyOrbView @JvmOverloads constructor(
         ringPaint.color = if (recording) RECORDING else RING_IDLE
         ringPaint.alpha = if (recording) 255 else 191
         ringPaint.strokeWidth = maxOf(1f * density, 3f * unit)
-        ringPaint.pathEffect = DashPathEffect(
-            floatArrayOf(maxOf(0.1f * unit, 0.1f), 15.6f * unit),
-            0f
-        )
+        // The dotted ring only changes when the view is resized, so building
+        // it per frame was pure allocation churn on the draw path.
+        if (unit != cachedRingUnit) {
+            cachedRingDash = DashPathEffect(
+                floatArrayOf(maxOf(0.1f * unit, 0.1f), 15.6f * unit),
+                0f
+            )
+            cachedRingUnit = unit
+        }
+        ringPaint.pathEffect = cachedRingDash
         canvas.drawCircle(centerX, centerY, RING_RADIUS * unit, ringPaint)
 
         if (recording) {
@@ -308,26 +321,47 @@ class BobbyOrbView @JvmOverloads constructor(
                 spec.stops,
                 Shader.TileMode.CLAMP
             )
-            blobPaint.maskFilter = BlurMaskFilter(blurRadius, BlurMaskFilter.Blur.NORMAL)
+            // The blur depends only on view size, so rebuild it when that
+            // changes rather than on every blob of every frame.
+            if (blurRadius != cachedBlurRadius) {
+                cachedBlurFilter = BlurMaskFilter(blurRadius, BlurMaskFilter.Blur.NORMAL)
+                cachedBlurRadius = blurRadius
+            }
+            blobPaint.maskFilter = cachedBlurFilter
             canvas.drawOval(bounds, blobPaint)
         }
         blobPaint.shader = null
         blobPaint.maskFilter = null
     }
 
+    /**
+     * Only the phases that mean "Bobby is working" animate.
+     *
+     * This view draws blurred gradients on a software layer, so every frame is
+     * rasterized on the CPU. Drifting while idle burned battery for as long as
+     * the keyboard was on screen — which is most of the time — to move
+     * something nobody is watching.
+     */
+    private fun shouldAnimate(): Boolean = when (phase) {
+        ImeVoicePhase.LISTENING, ImeVoicePhase.PROCESSING -> true
+        ImeVoicePhase.IDLE, ImeVoicePhase.SUCCESS, ImeVoicePhase.ERROR -> false
+    }
+
     private fun restartAnimation() {
         driftAnimator?.cancel()
         driftAnimator = null
-        if (!isAttachedToWindow || !animatorsEnabled()) {
-            driftProgress = 0f
+        if (!isAttachedToWindow || !animatorsEnabled() || !shouldAnimate()) {
+            // A single static frame, mid-drift, so a resting orb still looks
+            // like the animated one rather than snapping to an extreme.
+            driftProgress = if (shouldAnimate()) 0f else IDLE_DRIFT_PROGRESS
+            invalidate()
             return
         }
 
         driftAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
             duration = when (phase) {
                 ImeVoicePhase.LISTENING -> 3_000L
-                ImeVoicePhase.PROCESSING -> 1_400L
-                else -> 12_000L
+                else -> 1_400L
             }
             repeatCount = ValueAnimator.INFINITE
             repeatMode = ValueAnimator.REVERSE
@@ -351,6 +385,8 @@ class BobbyOrbView @JvmOverloads constructor(
     )
 
     companion object {
+        /** Where a resting orb parks: mid-drift, so it reads as paused. */
+        private const val IDLE_DRIFT_PROGRESS = 0.5f
         private const val WEB_STAGE = 240f
         private const val FACE_INSET = 12f
         private const val RING_RADIUS = 116f
