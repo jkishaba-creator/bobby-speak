@@ -1,0 +1,13 @@
+# Keep line endings consistent no matter which OS a contributor works on.
+# Without this, a push from Windows can rewrite every file as CRLF and bury
+# the real diff (which is exactly what happened in PR #9).
+* text=auto eol=lf
+
+# Binary assets must never be touched.
+*.png binary
+*.jpg binary
+*.webp binary
+*.mp4 binary
+*.apk binary
+*.jar binary
+*.keystore binary
