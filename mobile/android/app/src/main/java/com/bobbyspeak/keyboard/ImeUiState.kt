@@ -28,6 +28,8 @@ enum class ImeSetupRequirement {
 enum class ImeVoiceAction {
     START,
     STOP,
+    /** Abandon an in-flight transcription instead of waiting it out. */
+    CANCEL,
     OPEN_SETUP,
     NONE
 }
@@ -63,11 +65,23 @@ data class ImeUiState(
             phase: ImeVoicePhase = ImeVoicePhase.IDLE,
             setupRequirement: ImeSetupRequirement? = null,
             isSensitiveField: Boolean = false,
+            isVoiceDisabledHere: Boolean = false,
             errorMessage: String = "Something went wrong. Tap to try again"
         ): ImeUiState {
             if (isSensitiveField) {
                 return ImeUiState(
                     message = "Voice is off in password fields",
+                    micAction = ImeVoiceAction.NONE,
+                    micEnabled = false,
+                    tone = ImeVoiceTone.MUTED
+                )
+            }
+
+            // Checked before setup requirements: if the user turned voice off
+            // for this app, nagging them to finish setup would be noise.
+            if (isVoiceDisabledHere) {
+                return ImeUiState(
+                    message = "Voice is off in this app",
                     micAction = ImeVoiceAction.NONE,
                     micEnabled = false,
                     tone = ImeVoiceTone.MUTED
@@ -100,10 +114,13 @@ data class ImeUiState(
                     micEnabled = true,
                     tone = ImeVoiceTone.RECORDING
                 )
+                // Two network calls run back to back here. Leaving the only
+                // control dead for that whole stretch reads as a hang, so the
+                // mic becomes a way out.
                 ImeVoicePhase.PROCESSING -> ImeUiState(
-                    message = "Writing…",
-                    micAction = ImeVoiceAction.NONE,
-                    micEnabled = false,
+                    message = "Writing… tap to cancel",
+                    micAction = ImeVoiceAction.CANCEL,
+                    micEnabled = true,
                     tone = ImeVoiceTone.NEUTRAL
                 )
                 ImeVoicePhase.SUCCESS -> ImeUiState(

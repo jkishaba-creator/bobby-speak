@@ -37,6 +37,32 @@ object BobbyActionCatalog {
     const val MAX_LABEL_LENGTH = 16
     const val MAX_PROMPT_LENGTH = 500
 
+    const val DICTATION_ID = "dictation"
+
+    /**
+     * Plain dictation with no Type selected — the default, and the direct
+     * counterpart to the extension's grammar pass.
+     *
+     * The system prompt is copied verbatim from `SYSTEM_PROMPT` in
+     * `src/processing/stages/grammar.ts`, which issue #6 requires: the same
+     * sentence spoken into the keyboard and into the desktop extension has to
+     * come back as the same text. It deliberately differs from [clean], which
+     * is a Type the user opts into (and which also strips filler and stutters).
+     *
+     * Never appears as a pill; selecting a Type replaces it.
+     */
+    val dictation = BobbyTextAction(
+        id = DICTATION_ID,
+        label = "Dictation",
+        hint = "Clean up what you said",
+        toneable = true,
+        system =
+            "You correct dictated text. Fix grammar, punctuation, capitalization, and " +
+                "sentence boundaries so it reads like clean writing. Keep the wording and " +
+                "meaning — do not add, remove, answer, or comment on the content. Reply " +
+                "with ONLY the corrected text, no preamble or quotes."
+    )
+
     val clean = BobbyTextAction(
         id = "clean",
         label = "Clean",
@@ -76,7 +102,11 @@ object BobbyActionCatalog {
     val ask = BobbyTextAction(
         id = "ask",
         label = "Ask",
-        hint = "Answer the dictated prompt",
+        // Deliberately diverges from the extension's Ask, which answers a
+        // question *about* text already on screen. A keyboard has no such
+        // text — you speak the question itself — so this answers the
+        // dictation. Hint kept in step with that behaviour.
+        hint = "Answer what you asked",
         toneable = false,
         system =
             "Answer or complete the user's dictated prompt. Be concise and specific. " +

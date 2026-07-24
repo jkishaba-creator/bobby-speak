@@ -15,8 +15,10 @@ SCREENSHOT_DIR="${PROJECT_DIR}/screenshots/final-parity"
 
 if [[ -n "${BOBBY_ADB:-}" ]]; then
     ADB_BIN="${BOBBY_ADB}"
-elif [[ -x /mnt/c/Users/clark/AppData/Local/Android/Sdk/platform-tools/adb.exe ]]; then
-    ADB_BIN="/mnt/c/Users/clark/AppData/Local/Android/Sdk/platform-tools/adb.exe"
+elif [[ -n "${ANDROID_HOME:-}" && -x "${ANDROID_HOME}/platform-tools/adb" ]]; then
+    ADB_BIN="${ANDROID_HOME}/platform-tools/adb"
+elif [[ -n "${ANDROID_SDK_ROOT:-}" && -x "${ANDROID_SDK_ROOT}/platform-tools/adb" ]]; then
+    ADB_BIN="${ANDROID_SDK_ROOT}/platform-tools/adb"
 elif command -v adb >/dev/null; then
     ADB_BIN="$(command -v adb)"
 else
@@ -27,7 +29,11 @@ fi
 if [[ -n "${BOBBY_DEVICE_SERIAL:-}" ]]; then
     DEVICE_SERIAL="${BOBBY_DEVICE_SERIAL}"
 else
-    mapfile -t EMULATOR_SERIALS < <("${ADB_BIN}" devices | tr -d '\r' | awk '$1 ~ /^emulator-/ && $2 == "device" { print $1 }')
+    # Not mapfile: macOS still ships bash 3.2, which does not have it.
+    EMULATOR_SERIALS=()
+    while IFS= read -r serial; do
+        [[ -n "${serial}" ]] && EMULATOR_SERIALS+=("${serial}")
+    done < <("${ADB_BIN}" devices | tr -d '\r' | awk '$1 ~ /^emulator-/ && $2 == "device" { print $1 }')
     if [[ "${#EMULATOR_SERIALS[@]}" -ne 1 ]]; then
         echo "FAIL: expected exactly one running emulator; found ${#EMULATOR_SERIALS[@]}. Set BOBBY_DEVICE_SERIAL explicitly." >&2
         exit 1

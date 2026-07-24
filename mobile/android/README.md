@@ -19,6 +19,8 @@ inside any editable field.
 - Transcript streaming, Clear, Save, Copy, and one-level Undo after a successful
   transform.
 - Guided IME, microphone, and Cloudflare credential setup.
+- Per-app voice disable: switch dictation off in chosen apps while the keyboard
+  keeps typing normally.
 
 Unselected settings and management controls use muted grey surfaces. Black is
 reserved for the selected Type/Tone pills and the enabled primary Copy action.
@@ -27,12 +29,19 @@ Orange is reserved for active recording feedback.
 ## Dictation behavior
 
 1. Tap the orb to start recording.
-2. Tap again to stop and transcribe.
-3. Bobby resolves the currently selected Type and Tone.
+2. Tap again to stop and transcribe. Bobby stops the recorder, then drains
+   whatever it had already buffered, so the final word is not clipped.
+3. Bobby resolves the currently selected Type and Tone. With no Type selected
+   it runs the same grammar prompt the desktop extension uses for plain
+   dictation, so the same words come back as the same text on both.
 4. The transformed result is copied in the activity or committed to the active
    external input field.
 5. If transformation fails after transcription succeeds, Bobby preserves the
    raw transcript and displays a non-blocking error.
+
+A take is capped at two minutes. The keyboard runs in a memory-constrained
+process and finalizing copies the buffer several times over, so an unbounded
+recording would get the process killed mid-use.
 
 The native Android app intentionally continues to use the existing Cloudflare
 Whisper transport. Chrome shortcut settings, extension output modes, Android
@@ -101,8 +110,25 @@ Before a release, also manually verify:
 - raw-text fallback with a visible transform error;
 - settings scrolling and management controls.
 
-## Credentials
+## Credentials and privacy
 
 Enter the Cloudflare Account ID and raw API token only through the app. Do not
 include the word `Bearer`. Credential scratch files are ignored by Git and must
 never be staged or committed.
+
+Credentials are stored in `EncryptedSharedPreferences`, backed by an AES-256
+GCM key in the Android Keystore. Anything written by an earlier build is
+migrated on first launch and the plaintext file is deleted. Backups are
+disabled for the app, so the token cannot leave the device that way either.
+
+A keyboard sees everything you type, so the boundaries are worth stating
+plainly:
+
+- Audio leaves the device only between an explicit mic tap and the stop tap,
+  and goes only to your own Cloudflare account. There is no Bobby Speak server.
+- Nothing is sent on a keypress, on focus, or in the background. The keyboard
+  never reads the text around the cursor.
+- Voice is unavailable in password fields, and in any app you disable it for.
+- Dictation copied to the clipboard is flagged sensitive, keeping it out of
+  clipboard previews and cloud clipboard history.
+- The only permissions requested are `RECORD_AUDIO` and `INTERNET`.

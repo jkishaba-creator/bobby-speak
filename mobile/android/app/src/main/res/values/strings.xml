@@ -35,6 +35,23 @@
     <string name="bobby_grant_microphone_permission">Grant Microphone Permission</string>
     <string name="bobby_microphone_permission_granted">Microphone permission granted!</string>
     <string name="bobby_microphone_permission_denied">Microphone permission denied</string>
+    <string name="bobby_microphone_permission_blocked">Microphone access is turned off for Bobby Speak. Open app settings and allow the microphone to use voice.</string>
+    <string name="bobby_open_app_settings">Open App Settings</string>
+    <string name="bobby_open_app_settings_failed">Couldn\'t open settings. Allow the microphone from Android Settings → Apps → Bobby Speak.</string>
+    <string name="bobby_voice_disabled_in_app">Voice is off in this app</string>
+    <string name="bobby_cancel_voice">Cancel dictation</string>
+
+    <!-- Privacy: per-app voice disable (issue #6) -->
+    <string name="bobby_privacy_title">Privacy</string>
+    <string name="bobby_privacy_subtitle">Bobby only sends audio when you tap the mic. You can switch voice off entirely for chosen apps.</string>
+    <string name="bobby_disabled_apps_title">Voice is off in these apps</string>
+    <string name="bobby_disabled_apps_empty">Voice is available in every app. Add one to turn it off there — the keyboard still types normally.</string>
+    <string name="bobby_disabled_apps_hint">Tap an app to turn voice back on.</string>
+    <string name="bobby_disabled_apps_add">Add an app</string>
+    <string name="bobby_disabled_apps_add_hint">Enter the package name, for example com.example.bank. Bobby does not read your installed app list.</string>
+    <string name="bobby_disabled_apps_confirm">Turn voice off</string>
+    <string name="bobby_done_label">Done</string>
+    <string name="bobby_cancel_label">Cancel</string>
 
     <!-- In-keyboard Quick Settings panel -->
     <string name="bobby_ai_tone_label">AI Polish Tone</string>

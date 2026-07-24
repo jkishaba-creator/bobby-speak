@@ -5,6 +5,7 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.ActivityNotFoundException
 import android.content.ClipData
+import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Context
@@ -16,6 +17,7 @@ import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.os.Build
 import android.os.Bundle
+import android.os.PersistableBundle
 import android.provider.Settings
 import android.text.InputType
 import android.util.Base64
@@ -68,7 +70,7 @@ class BobbySettingsActivity : Activity() {
     private val cloudflareClient = CloudflareClient()
 
     private val preferences by lazy {
-        getSharedPreferences(BobbyCredentialPreferences.FILE_NAME, Context.MODE_PRIVATE)
+        BobbySecurePreferences.open(this)
     }
 
     // --- Shared state -------------------------------------------------------
@@ -83,6 +85,7 @@ class BobbySettingsActivity : Activity() {
     private lateinit var microphoneButton: Button
     private lateinit var testInput: EditText
     private lateinit var goToDictationButton: Button
+    private lateinit var disabledAppsButton: Button
 
     // --- Dictation-mode views ----------------------------------------------
     private lateinit var dictationContainer: LinearLayout
@@ -105,8 +108,11 @@ class BobbySettingsActivity : Activity() {
     private var audioRecord: AudioRecord? = null
     private var recordingJob: Job? = null
     private var processingJob: Job? = null
+    private var transformJob: Job? = null
     private val sampleRate = 16000
     private var pcmOutputStream: ByteArrayOutputStream? = null
+    @Volatile
+    private var capturedPcmBytes = 0
     private var transcriptRevealRunnable: Runnable? = null
     private var currentTranscript = ""
     private var dictationPhase = ImeVoicePhase.IDLE
@@ -504,14 +510,91 @@ class BobbySettingsActivity : Activity() {
             }
         }
 
+        val privacyTitle = TextView(this).apply {
+            text = getString(R.string.bobby_privacy_title)
+            textSize = 18f
+            setTextColor(getColor(R.color.bobby_settings_text))
+            setTypeface(Typeface.create("sans-serif", Typeface.BOLD))
+        }
+        val privacySubtitle = TextView(this).apply {
+            text = getString(R.string.bobby_privacy_subtitle)
+            textSize = 14f
+            setTextColor(getColor(R.color.bobby_settings_text_muted))
+        }
+        disabledAppsButton = pillButton(
+            "Turn voice off per app",
+            primary = false,
+            muted = true
+        ).apply {
+            setOnClickListener { showDisabledAppsManager() }
+        }
+        val privacyCard = airCard().apply {
+            addChild(privacyTitle)
+            addChild(privacySubtitle, topMarginDp = 4)
+            addChild(disabledAppsButton, topMarginDp = 14)
+        }
+
         container.addChild(title)
         container.addChild(setupStatus, topMarginDp = 4)
         container.addChild(tryCard, topMarginDp = 16)
         container.addChild(setupCard, topMarginDp = 16)
         container.addChild(cloudflareCard, topMarginDp = 16)
         container.addChild(contentCard, topMarginDp = 16)
+        container.addChild(privacyCard, topMarginDp = 16)
         container.addChild(goToDictationButton, topMarginDp = 20)
         return container
+    }
+
+    /**
+     * Lists apps the user has silenced voice in, and lets them add another by
+     * package name.
+     *
+     * Deliberately not an app picker: enumerating installed apps needs
+     * QUERY_ALL_PACKAGES, a permission that would let the keyboard see the
+     * user's whole app list. That is a bad trade for a privacy feature.
+     */
+    private fun showDisabledAppsManager() {
+        val disabled = BobbyDisabledApps.packages(preferences).sorted()
+        val items = disabled.toTypedArray()
+
+        AlertDialog.Builder(this)
+            .setTitle(getString(R.string.bobby_disabled_apps_title))
+            .setItems(items) { _, index ->
+                val packageName = items[index]
+                BobbyDisabledApps.setDisabled(preferences, packageName, false)
+                Toast.makeText(this, "Voice back on in $packageName", Toast.LENGTH_SHORT).show()
+            }
+            .setMessage(
+                if (disabled.isEmpty()) {
+                    getString(R.string.bobby_disabled_apps_empty)
+                } else {
+                    getString(R.string.bobby_disabled_apps_hint)
+                }
+            )
+            .setPositiveButton(getString(R.string.bobby_disabled_apps_add)) { _, _ ->
+                promptForDisabledApp()
+            }
+            .setNegativeButton(getString(R.string.bobby_done_label), null)
+            .show()
+    }
+
+    private fun promptForDisabledApp() {
+        val input = airInput("com.example.app").apply {
+            inputType = InputType.TYPE_CLASS_TEXT
+        }
+
+        AlertDialog.Builder(this)
+            .setTitle(getString(R.string.bobby_disabled_apps_add))
+            .setMessage(getString(R.string.bobby_disabled_apps_add_hint))
+            .setView(input)
+            .setPositiveButton(getString(R.string.bobby_disabled_apps_confirm)) { _, _ ->
+                val packageName = input.text.toString().trim()
+                if (packageName.isEmpty()) return@setPositiveButton
+                BobbyDisabledApps.setDisabled(preferences, packageName, true)
+                Toast.makeText(this, "Voice is off in $packageName", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton(getString(R.string.bobby_cancel_label), null)
+            .show()
     }
 
     // =====================================================================
@@ -1459,17 +1542,48 @@ class BobbySettingsActivity : Activity() {
             isRecording = true
             renderDictation(ImeVoicePhase.LISTENING)
 
+            capturedPcmBytes = 0
             recordingJob = activityScope.launch(Dispatchers.IO) {
                 val data = ByteArray(bufferSize)
+                var reachedLimit = false
+                var micLost = false
                 try {
                     while (isRecording) {
                         val read = recorder.read(data, 0, data.size)
                         if (read > 0) {
                             outputStream.write(data, 0, read)
+                            capturedPcmBytes += read
+                            if (capturedPcmBytes >= MAX_PCM_BYTES) {
+                                reachedLimit = true
+                                break
+                            }
+                        } else if (read < 0) {
+                            // The mic is gone; without this the loop spins at
+                            // full CPU while the UI still says "Listening".
+                            Log.e(TAG, "AudioRecord.read failed with $read")
+                            micLost = true
+                            break
                         }
                     }
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     if (isRecording) Log.e(TAG, "Audio capture failed", e)
+                    micLost = true
+                }
+
+                if (reachedLimit) {
+                    withContext(Dispatchers.Main) { if (isRecording) stopDictation() }
+                } else if (micLost) {
+                    withContext(Dispatchers.Main) {
+                        if (isRecording) {
+                            cancelActiveRecording()
+                            renderDictation(
+                                ImeVoicePhase.ERROR,
+                                "Microphone stopped unexpectedly"
+                            )
+                        }
+                    }
                 }
             }
         } catch (e: Exception) {
@@ -1503,10 +1617,23 @@ class BobbySettingsActivity : Activity() {
         processingJob = activityScope.launch(Dispatchers.IO) {
             var recorderReleased = false
             try {
+                val drainBuffer = ByteArray(DRAIN_BUFFER_BYTES)
                 val rawPcm = finalizeAudioCapture(
                     captureJob = completedCapture,
-                    stopAndRelease = {
-                        stopAndReleaseAudioRecord(recorder, TAG)
+                    // Stop first so an in-flight read returns, then drain what
+                    // the hardware buffered — that tail is the final word.
+                    stopRecording = { stopAudioRecord(recorder, TAG) },
+                    drainRemaining = {
+                        drainAudioRecord(
+                            recorder = recorder,
+                            buffer = drainBuffer,
+                            remainingCapacity = MAX_PCM_BYTES - capturedPcmBytes
+                        ) { chunk, length ->
+                            completedOutput?.write(chunk, 0, length)
+                        }
+                    },
+                    release = {
+                        releaseAudioRecord(recorder, TAG)
                         recorderReleased = true
                     },
                     copyPcm = {
@@ -1639,9 +1766,16 @@ class BobbySettingsActivity : Activity() {
             renderDictation(ImeVoicePhase.ERROR, "Connect Cloudflare credentials first")
             return
         }
+        // Two transforms in flight would race: both rewrite currentTranscript
+        // and both record an undo entry against the same "before" text, so
+        // whichever landed last would win and the undo would be wrong.
+        if (transformJob?.isActive == true || processingJob?.isActive == true) {
+            Toast.makeText(this, "Bobby is still working", Toast.LENGTH_SHORT).show()
+            return
+        }
 
         renderDictation(ImeVoicePhase.PROCESSING, "Transforming…")
-        activityScope.launch {
+        transformJob = activityScope.launch {
             val result = withContext(Dispatchers.IO) {
                 cloudflareClient.runAction(
                     credentials = credentials,
@@ -1678,7 +1812,15 @@ class BobbySettingsActivity : Activity() {
             return
         }
         val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        clipboard.setPrimaryClip(ClipData.newPlainText("Bobby Speak transcript", text))
+        val clip = ClipData.newPlainText("Bobby Speak transcript", text)
+        // Dictation is often personal. Flagging the clip keeps it out of the
+        // clipboard preview toast and out of cloud clipboard history.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            clip.description.extras = PersistableBundle().apply {
+                putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+            }
+        }
+        clipboard.setPrimaryClip(clip)
         if (showToast) {
             Toast.makeText(this, "Transcript copied", Toast.LENGTH_SHORT).show()
         }
@@ -1791,17 +1933,28 @@ class BobbySettingsActivity : Activity() {
         transcriptRevealRunnable = null
     }
 
-    private fun cancelPendingDictation() {
+    /**
+     * Tears down an in-flight recording without touching the visible phase, so
+     * the caller can leave its own message on screen.
+     */
+    private fun cancelActiveRecording() {
         isRecording = false
         recordingJob?.cancel()
         recordingJob = null
-        processingJob?.cancel()
-        processingJob = null
-        cancelTranscriptReveal()
-        if (::orbView.isInitialized) orbView.setPhase(ImeVoicePhase.IDLE)
         stopAndReleaseAudioRecord(audioRecord, TAG)
         audioRecord = null
         pcmOutputStream = null
+        capturedPcmBytes = 0
+    }
+
+    private fun cancelPendingDictation() {
+        cancelActiveRecording()
+        processingJob?.cancel()
+        processingJob = null
+        transformJob?.cancel()
+        transformJob = null
+        cancelTranscriptReveal()
+        if (::orbView.isInitialized) orbView.setPhase(ImeVoicePhase.IDLE)
     }
 
     private fun friendlyCloudflareError(kind: CloudflareFailureKind): String {
@@ -1968,5 +2121,7 @@ class BobbySettingsActivity : Activity() {
         private const val TAG = "BobbySettings"
         private const val TRANSCRIPT_SETTLE_MILLIS = 350L
         private const val REVEAL_STEP_MILLIS = 45L
+        // Scratch buffer for the post-stop drain that recovers the final word.
+        private const val DRAIN_BUFFER_BYTES = 4096
     }
 }

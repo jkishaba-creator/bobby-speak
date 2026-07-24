@@ -44,13 +44,21 @@ class BobbyInputMethodService : InputMethodService() {
     private var processingJob: Job? = null
     private val sampleRate = 16000
     private var pcmOutputStream: ByteArrayOutputStream? = null
+    @Volatile
+    private var capturedPcmBytes = 0
+
+    /** Why a capture loop ended, so the stop path can react on the main thread. */
+    private enum class CaptureOutcome { STOPPED_BY_USER, REACHED_LIMIT, MIC_LOST }
 
     private var keyboardController: BobbyKeyboardController? = null
     private var voicePhase = ImeVoicePhase.IDLE
     private var isSensitiveField = false
+    private var isVoiceDisabledHere = false
+    /** A take was cut short by the keyboard closing; explain on the next open. */
+    private var wasInterrupted = false
     private var successResetJob: Job? = null
     private val preferences by lazy {
-        getSharedPreferences(BobbyCredentialPreferences.FILE_NAME, Context.MODE_PRIVATE)
+        BobbySecurePreferences.open(this)
     }
     private val preferenceChangeListener =
         SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
@@ -71,6 +79,8 @@ class BobbyInputMethodService : InputMethodService() {
         // Bounded so a cancelled/slow reveal never blocks the commit; the polish
         // network call almost always outlasts the word-by-word animation anyway.
         private const val TRANSCRIPT_SETTLE_MILLIS = 350L
+        // Scratch buffer for the post-stop drain that recovers the final word.
+        private const val DRAIN_BUFFER_BYTES = 4096
     }
 
     override fun onCreate() {
@@ -92,8 +102,17 @@ class BobbyInputMethodService : InputMethodService() {
         super.onStartInputView(info, restarting)
         if (!restarting) cancelPendingDictation()
         isSensitiveField = isSensitiveEditor(info)
-        if (isSensitiveField) cancelPendingDictation()
+        isVoiceDisabledHere = BobbyDisabledApps.isDisabled(preferences, info?.packageName)
+        if (isSensitiveField || isVoiceDisabledHere) cancelPendingDictation()
         keyboardController?.setShifted(shouldStartShifted(info))
+
+        val interrupted = wasInterrupted
+        wasInterrupted = false
+        if (interrupted && !restarting && !isSensitiveField && !isVoiceDisabledHere) {
+            renderVoicePhase(ImeVoicePhase.ERROR, "Dictation stopped. Tap to try again")
+            return
+        }
+
         renderVoicePhase(
             activeVoicePhase(
                 isRecording = isRecording,
@@ -109,6 +128,9 @@ class BobbyInputMethodService : InputMethodService() {
 
     override fun onFinishInputView(finishingInput: Boolean) {
         // Never keep recording after the visible stop control leaves screen.
+        // Remember an interrupted take so the next open can explain itself
+        // rather than showing a blank IDLE, as if nothing had happened.
+        wasInterrupted = isRecording || processingJob?.isActive == true
         cancelPendingDictation()
         super.onFinishInputView(finishingInput)
     }
@@ -189,6 +211,7 @@ class BobbyInputMethodService : InputMethodService() {
         when (action) {
             ImeVoiceAction.START -> startDictation()
             ImeVoiceAction.STOP -> stopDictation()
+            ImeVoiceAction.CANCEL -> cancelDictation()
             ImeVoiceAction.OPEN_SETUP -> openVoiceSetup()
             ImeVoiceAction.NONE -> Unit
         }
@@ -227,6 +250,7 @@ class BobbyInputMethodService : InputMethodService() {
                     null
                 },
                 isSensitiveField = isSensitiveField,
+                isVoiceDisabledHere = isVoiceDisabledHere,
                 errorMessage = errorMessage
             )
         )
@@ -293,7 +317,7 @@ class BobbyInputMethodService : InputMethodService() {
             renderVoicePhase(ImeVoicePhase.IDLE)
             return
         }
-        if (isSensitiveField || currentSetupRequirement() != null) {
+        if (isSensitiveField || isVoiceDisabledHere || currentSetupRequirement() != null) {
             renderVoicePhase(ImeVoicePhase.IDLE)
             return
         }
@@ -331,17 +355,46 @@ class BobbyInputMethodService : InputMethodService() {
             isRecording = true
             renderVoicePhase(ImeVoicePhase.LISTENING)
 
+            capturedPcmBytes = 0
             recordingJob = serviceScope.launch {
                 val data = ByteArray(bufferSize)
+                var outcome = CaptureOutcome.STOPPED_BY_USER
                 try {
                     while (isRecording) {
                         val read = recorder.read(data, 0, data.size)
                         if (read > 0) {
                             outputStream.write(data, 0, read)
+                            capturedPcmBytes += read
+                            if (capturedPcmBytes >= MAX_PCM_BYTES) {
+                                outcome = CaptureOutcome.REACHED_LIMIT
+                                break
+                            }
+                        } else if (read < 0) {
+                            // ERROR_INVALID_OPERATION / ERROR_DEAD_OBJECT: the
+                            // mic is gone. Without this the loop would spin at
+                            // full CPU while the UI still said "Listening".
+                            Log.e(TAG, "AudioRecord.read failed with $read")
+                            outcome = CaptureOutcome.MIC_LOST
+                            break
                         }
                     }
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     if (isRecording) Log.e(TAG, "Audio capture failed", e)
+                    outcome = CaptureOutcome.MIC_LOST
+                }
+
+                // Reported after the loop exits so the stop path can join this
+                // job without waiting on us to finish talking to the main thread.
+                when (outcome) {
+                    CaptureOutcome.REACHED_LIMIT -> withContext(Dispatchers.Main) {
+                        if (isRecording) stopDictation()
+                    }
+                    CaptureOutcome.MIC_LOST -> withContext(Dispatchers.Main) {
+                        if (isRecording) abortDictation("Microphone stopped unexpectedly")
+                    }
+                    CaptureOutcome.STOPPED_BY_USER -> Unit
                 }
             }
         } catch (e: Exception) {
@@ -375,12 +428,26 @@ class BobbyInputMethodService : InputMethodService() {
         processingJob = serviceScope.launch {
             var recorderReleased = false
             try {
+                val drainBuffer = ByteArray(DRAIN_BUFFER_BYTES)
                 val rawPcm = finalizeAudioCapture(
                     captureJob = completedCapture,
-                    stopAndRelease = {
-                        // The capture loop must observe isRecording=false and
-                        // finish its final read before the recorder stops.
-                        stopAndReleaseAudioRecord(recorder, TAG)
+                    // Stop before joining: a read already in flight only
+                    // returns once the recorder stops, so joining first can
+                    // hang forever if the mic was preempted.
+                    stopRecording = { stopAudioRecord(recorder, TAG) },
+                    // Stopping does not discard what the hardware already
+                    // captured. Draining is what saves the final word.
+                    drainRemaining = {
+                        drainAudioRecord(
+                            recorder = recorder,
+                            buffer = drainBuffer,
+                            remainingCapacity = MAX_PCM_BYTES - capturedPcmBytes
+                        ) { chunk, length ->
+                            completedOutput?.write(chunk, 0, length)
+                        }
+                    },
+                    release = {
+                        releaseAudioRecord(recorder, TAG)
                         recorderReleased = true
                     },
                     copyPcm = {
@@ -515,6 +582,22 @@ class BobbyInputMethodService : InputMethodService() {
         }
     }
 
+    /** User-initiated escape from a transcription that is taking too long. */
+    private fun cancelDictation() {
+        cancelPendingDictation()
+        wasInterrupted = false
+        renderVoicePhase(ImeVoicePhase.IDLE)
+    }
+
+    /**
+     * Ends a take that cannot produce text — the mic died, or the recorder is
+     * gone — and tells the user why instead of leaving "Listening" on screen.
+     */
+    private fun abortDictation(message: String) {
+        cancelPendingDictation()
+        renderVoicePhase(ImeVoicePhase.ERROR, message)
+    }
+
     private fun cancelPendingDictation() {
         isRecording = false
         recordingJob?.cancel()
@@ -524,6 +607,7 @@ class BobbyInputMethodService : InputMethodService() {
         stopAndReleaseAudioRecord(audioRecord, TAG)
         audioRecord = null
         pcmOutputStream = null
+        capturedPcmBytes = 0
     }
 
     private fun friendlyCloudflareError(kind: CloudflareFailureKind): String {

@@ -27,10 +27,21 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+          cache: gradle
 
+      # Confirms gradle-wrapper.jar matches a published Gradle release before
+      # we execute it — it is a binary in the repo, so it gets checked.
+      - uses: gradle/actions/wrapper-validation@v4
+
+      - name: Run unit tests
+        working-directory: mobile/android
+        run: ./gradlew --no-daemon test
+
+      # The wrapper pins Gradle 8.2 to match AGP 8.2.2. Using the runner's
+      # system `gradle` instead ignores that pin and breaks the build.
       - name: Assemble debug APK
         working-directory: mobile/android
-        run: gradle assembleDebug
+        run: ./gradlew --no-daemon assembleDebug
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
