@@ -1,9 +1,19 @@
 #!/usr/bin/env bash
-# Gradle wrapper script for Bobby Speak Android Keyboard
-export GRADLE_OPTS="-Xmx2048m -Dfile.encoding=UTF-8"
+#
+# Gradle wrapper launcher for the Bobby Speak Android keyboard.
+#
+# Hand-rolled rather than generated, because it carries one extra behaviour the
+# stock script does not: running from WSL against a Windows Android SDK.
+set -e
+
 APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-echo "Bobby Speak Android Keyboard — Gradle Wrapper"
-echo "Project directory: ${APP_DIR}"
+WRAPPER_JAR="${APP_DIR}/gradle/wrapper/gradle-wrapper.jar"
+export GRADLE_OPTS="${GRADLE_OPTS:--Xmx2048m -Dfile.encoding=UTF-8}"
+
+if [ ! -f "${WRAPPER_JAR}" ]; then
+    echo "Missing ${WRAPPER_JAR}." >&2
+    exit 1
+fi
 
 # A Windows Android SDK contains .exe/.bat build tools, so a Linux JVM cannot
 # use it directly. When this project is run from WSL with a Windows sdk.dir,
@@ -17,8 +27,20 @@ if [[ "${SDK_DIR}" =~ ^[A-Za-z]:[/\\] ]] && command -v cmd.exe >/dev/null && com
     fi
 
     WINDOWS_JAVA_WSL="$(wslpath -u "${WINDOWS_JAVA}")"
-    WRAPPER_JAR_WINDOWS="$(wslpath -w "${APP_DIR}/gradle/wrapper/gradle-wrapper.jar")"
+    WRAPPER_JAR_WINDOWS="$(wslpath -w "${WRAPPER_JAR}")"
     exec "${WINDOWS_JAVA_WSL}" -classpath "${WRAPPER_JAR_WINDOWS}" org.gradle.wrapper.GradleWrapperMain "$@"
 fi
 
-exec java -classpath "${APP_DIR}/gradle/wrapper/gradle-wrapper.jar" org.gradle.wrapper.GradleWrapperMain "$@"
+# Prefer JAVA_HOME when set — CI runners and Android Studio both rely on it to
+# select a specific JDK, and picking whatever `java` happens to be on PATH can
+# silently build against the wrong one.
+if [ -n "${JAVA_HOME}" ] && [ -x "${JAVA_HOME}/bin/java" ]; then
+    JAVA_CMD="${JAVA_HOME}/bin/java"
+elif command -v java >/dev/null; then
+    JAVA_CMD="java"
+else
+    echo "No Java runtime found. Set JAVA_HOME or install a JDK 17+." >&2
+    exit 1
+fi
+
+exec "${JAVA_CMD}" -classpath "${WRAPPER_JAR}" org.gradle.wrapper.GradleWrapperMain "$@"

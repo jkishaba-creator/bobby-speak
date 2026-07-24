@@ -107,6 +107,8 @@ class BobbySettingsActivity : Activity() {
     private var processingJob: Job? = null
     private val sampleRate = 16000
     private var pcmOutputStream: ByteArrayOutputStream? = null
+    @Volatile
+    private var capturedPcmBytes = 0
     private var transcriptRevealRunnable: Runnable? = null
     private var currentTranscript = ""
     private var dictationPhase = ImeVoicePhase.IDLE
@@ -1459,17 +1461,48 @@ class BobbySettingsActivity : Activity() {
             isRecording = true
             renderDictation(ImeVoicePhase.LISTENING)
 
+            capturedPcmBytes = 0
             recordingJob = activityScope.launch(Dispatchers.IO) {
                 val data = ByteArray(bufferSize)
+                var reachedLimit = false
+                var micLost = false
                 try {
                     while (isRecording) {
                         val read = recorder.read(data, 0, data.size)
                         if (read > 0) {
                             outputStream.write(data, 0, read)
+                            capturedPcmBytes += read
+                            if (capturedPcmBytes >= MAX_PCM_BYTES) {
+                                reachedLimit = true
+                                break
+                            }
+                        } else if (read < 0) {
+                            // The mic is gone; without this the loop spins at
+                            // full CPU while the UI still says "Listening".
+                            Log.e(TAG, "AudioRecord.read failed with $read")
+                            micLost = true
+                            break
                         }
                     }
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     if (isRecording) Log.e(TAG, "Audio capture failed", e)
+                    micLost = true
+                }
+
+                if (reachedLimit) {
+                    withContext(Dispatchers.Main) { if (isRecording) stopDictation() }
+                } else if (micLost) {
+                    withContext(Dispatchers.Main) {
+                        if (isRecording) {
+                            cancelActiveRecording()
+                            renderDictation(
+                                ImeVoicePhase.ERROR,
+                                "Microphone stopped unexpectedly"
+                            )
+                        }
+                    }
                 }
             }
         } catch (e: Exception) {
@@ -1503,10 +1536,23 @@ class BobbySettingsActivity : Activity() {
         processingJob = activityScope.launch(Dispatchers.IO) {
             var recorderReleased = false
             try {
+                val drainBuffer = ByteArray(DRAIN_BUFFER_BYTES)
                 val rawPcm = finalizeAudioCapture(
                     captureJob = completedCapture,
-                    stopAndRelease = {
-                        stopAndReleaseAudioRecord(recorder, TAG)
+                    // Stop first so an in-flight read returns, then drain what
+                    // the hardware buffered — that tail is the final word.
+                    stopRecording = { stopAudioRecord(recorder, TAG) },
+                    drainRemaining = {
+                        drainAudioRecord(
+                            recorder = recorder,
+                            buffer = drainBuffer,
+                            remainingCapacity = MAX_PCM_BYTES - capturedPcmBytes
+                        ) { chunk, length ->
+                            completedOutput?.write(chunk, 0, length)
+                        }
+                    },
+                    release = {
+                        releaseAudioRecord(recorder, TAG)
                         recorderReleased = true
                     },
                     copyPcm = {
@@ -1791,17 +1837,26 @@ class BobbySettingsActivity : Activity() {
         transcriptRevealRunnable = null
     }
 
-    private fun cancelPendingDictation() {
+    /**
+     * Tears down an in-flight recording without touching the visible phase, so
+     * the caller can leave its own message on screen.
+     */
+    private fun cancelActiveRecording() {
         isRecording = false
         recordingJob?.cancel()
         recordingJob = null
+        stopAndReleaseAudioRecord(audioRecord, TAG)
+        audioRecord = null
+        pcmOutputStream = null
+        capturedPcmBytes = 0
+    }
+
+    private fun cancelPendingDictation() {
+        cancelActiveRecording()
         processingJob?.cancel()
         processingJob = null
         cancelTranscriptReveal()
         if (::orbView.isInitialized) orbView.setPhase(ImeVoicePhase.IDLE)
-        stopAndReleaseAudioRecord(audioRecord, TAG)
-        audioRecord = null
-        pcmOutputStream = null
     }
 
     private fun friendlyCloudflareError(kind: CloudflareFailureKind): String {
@@ -1968,5 +2023,7 @@ class BobbySettingsActivity : Activity() {
         private const val TAG = "BobbySettings"
         private const val TRANSCRIPT_SETTLE_MILLIS = 350L
         private const val REVEAL_STEP_MILLIS = 45L
+        // Scratch buffer for the post-stop drain that recovers the final word.
+        private const val DRAIN_BUFFER_BYTES = 4096
     }
 }
