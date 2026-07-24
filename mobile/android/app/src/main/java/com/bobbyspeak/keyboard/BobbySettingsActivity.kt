@@ -5,6 +5,7 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.ActivityNotFoundException
 import android.content.ClipData
+import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Context
@@ -16,6 +17,7 @@ import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.os.Build
 import android.os.Bundle
+import android.os.PersistableBundle
 import android.provider.Settings
 import android.text.InputType
 import android.util.Base64
@@ -68,7 +70,7 @@ class BobbySettingsActivity : Activity() {
     private val cloudflareClient = CloudflareClient()
 
     private val preferences by lazy {
-        getSharedPreferences(BobbyCredentialPreferences.FILE_NAME, Context.MODE_PRIVATE)
+        BobbySecurePreferences.open(this)
     }
 
     // --- Shared state -------------------------------------------------------
@@ -1724,7 +1726,15 @@ class BobbySettingsActivity : Activity() {
             return
         }
         val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        clipboard.setPrimaryClip(ClipData.newPlainText("Bobby Speak transcript", text))
+        val clip = ClipData.newPlainText("Bobby Speak transcript", text)
+        // Dictation is often personal. Flagging the clip keeps it out of the
+        // clipboard preview toast and out of cloud clipboard history.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            clip.description.extras = PersistableBundle().apply {
+                putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+            }
+        }
+        clipboard.setPrimaryClip(clip)
         if (showToast) {
             Toast.makeText(this, "Transcript copied", Toast.LENGTH_SHORT).show()
         }

@@ -27,7 +27,13 @@ internal object BobbyCredentialPreferences {
         CLOUDFLARE_VERIFIED
     )
 
-    fun affectsVoiceSetup(key: String?): Boolean = key in voiceSetupKeys
+    /**
+     * A null key means "something changed, but not which" — Android sends that
+     * on a clear(), and an encrypted store can send it when a key cannot be
+     * decoded. Re-checking setup state is cheap, so treat it as relevant
+     * rather than risk a stale "not configured" banner.
+     */
+    fun affectsVoiceSetup(key: String?): Boolean = key == null || key in voiceSetupKeys
 
     fun verificationAfterSave(
         savedCredentials: CloudflareCredentials,

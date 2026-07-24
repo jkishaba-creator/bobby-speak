@@ -53,9 +53,10 @@ class BobbyInputMethodService : InputMethodService() {
     private var keyboardController: BobbyKeyboardController? = null
     private var voicePhase = ImeVoicePhase.IDLE
     private var isSensitiveField = false
+    private var isVoiceDisabledHere = false
     private var successResetJob: Job? = null
     private val preferences by lazy {
-        getSharedPreferences(BobbyCredentialPreferences.FILE_NAME, Context.MODE_PRIVATE)
+        BobbySecurePreferences.open(this)
     }
     private val preferenceChangeListener =
         SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
@@ -99,7 +100,8 @@ class BobbyInputMethodService : InputMethodService() {
         super.onStartInputView(info, restarting)
         if (!restarting) cancelPendingDictation()
         isSensitiveField = isSensitiveEditor(info)
-        if (isSensitiveField) cancelPendingDictation()
+        isVoiceDisabledHere = BobbyDisabledApps.isDisabled(preferences, info?.packageName)
+        if (isSensitiveField || isVoiceDisabledHere) cancelPendingDictation()
         keyboardController?.setShifted(shouldStartShifted(info))
         renderVoicePhase(
             activeVoicePhase(
@@ -234,6 +236,7 @@ class BobbyInputMethodService : InputMethodService() {
                     null
                 },
                 isSensitiveField = isSensitiveField,
+                isVoiceDisabledHere = isVoiceDisabledHere,
                 errorMessage = errorMessage
             )
         )
@@ -300,7 +303,7 @@ class BobbyInputMethodService : InputMethodService() {
             renderVoicePhase(ImeVoicePhase.IDLE)
             return
         }
-        if (isSensitiveField || currentSetupRequirement() != null) {
+        if (isSensitiveField || isVoiceDisabledHere || currentSetupRequirement() != null) {
             renderVoicePhase(ImeVoicePhase.IDLE)
             return
         }

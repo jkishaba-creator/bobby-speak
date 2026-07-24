@@ -69,7 +69,7 @@ class BobbyKeyboardController(
     )
 
     private val preferences: SharedPreferences =
-        context.getSharedPreferences(BobbyCredentialPreferences.FILE_NAME, Context.MODE_PRIVATE)
+        BobbySecurePreferences.open(context)
     private var settingsPanelVisible = false
     private var selectedTone: ImeTone = BobbyCredentialPreferences.getSelectedTone(preferences)
     private var selectedActionId: String = BobbyContentPreferences.selectedActionId(preferences)

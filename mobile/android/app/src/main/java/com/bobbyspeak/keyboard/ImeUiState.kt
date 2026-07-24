@@ -63,11 +63,23 @@ data class ImeUiState(
             phase: ImeVoicePhase = ImeVoicePhase.IDLE,
             setupRequirement: ImeSetupRequirement? = null,
             isSensitiveField: Boolean = false,
+            isVoiceDisabledHere: Boolean = false,
             errorMessage: String = "Something went wrong. Tap to try again"
         ): ImeUiState {
             if (isSensitiveField) {
                 return ImeUiState(
                     message = "Voice is off in password fields",
+                    micAction = ImeVoiceAction.NONE,
+                    micEnabled = false,
+                    tone = ImeVoiceTone.MUTED
+                )
+            }
+
+            // Checked before setup requirements: if the user turned voice off
+            // for this app, nagging them to finish setup would be noise.
+            if (isVoiceDisabledHere) {
+                return ImeUiState(
+                    message = "Voice is off in this app",
                     micAction = ImeVoiceAction.NONE,
                     micEnabled = false,
                     tone = ImeVoiceTone.MUTED
