@@ -221,7 +221,10 @@ class CloudflareClientTest {
             """{"success":true,"result":{"text":"   "},"errors":[]}"""
         )
 
-        assertEquals(CloudflareFailureKind.MALFORMED_RESPONSE, result.kind)
+        // A well-formed response that simply found no speech — the request
+        // worked, so this is a provider outcome rather than a broken payload.
+        assertEquals(CloudflareFailureKind.PROVIDER, result.kind)
+        assertEquals("Cloudflare recognized no speech", result.message)
     }
 
     @Test
