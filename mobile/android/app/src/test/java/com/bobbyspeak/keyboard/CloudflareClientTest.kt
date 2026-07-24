@@ -71,7 +71,7 @@ class CloudflareClientTest {
     }
 
     @Test
-    fun `polish extracts formatted response`() {
+    fun `plain dictation sends the extension's verbatim grammar prompt`() {
         val transport = FakeTransport(
             CloudflareHttpResponse(
                 200,
@@ -80,9 +80,11 @@ class CloudflareClientTest {
         )
         val client = CloudflareClient(transport)
 
-        val result = client.polish(
+        val result = client.runAction(
             CloudflareCredentials.fromRaw("account-id", "token"),
-            "hello world"
+            "hello world",
+            BobbyActionCatalog.dictation,
+            ImeTone.NONE
         )
 
         assertEquals(CloudflareResult.Success("Hello, world."), result)
@@ -90,7 +92,17 @@ class CloudflareClientTest {
             .getJSONArray("messages")
             .getJSONObject(0)
             .getString("content")
-        assertTrue(systemPrompt.contains("Remove filler words"))
+        // Issue #6 requires this to match src/processing/stages/grammar.ts
+        // character for character, so the keyboard and the desktop extension
+        // return the same text for the same words.
+        assertEquals(
+            "You correct dictated text. Fix grammar, punctuation, capitalization, and " +
+                "sentence boundaries so it reads like clean writing. Keep the wording and " +
+                "meaning \u2014 do not add, remove, answer, or comment on the content. Reply " +
+                "with ONLY the corrected text, no preamble or quotes.",
+            systemPrompt
+        )
+        assertEquals(0.2, transport.lastBody.getDouble("temperature"), 0.0001)
     }
 
     @Test

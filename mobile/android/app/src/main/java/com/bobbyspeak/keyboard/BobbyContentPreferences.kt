@@ -132,7 +132,7 @@ internal object BobbyContentPreferences {
         val raw = preferences.getString(SELECTED_ACTION_ID, null)
             ?: preferences.getString(
                 BobbyCredentialPreferences.SELECTED_ACTION,
-                BobbyActionCatalog.clean.id
+                BobbyActionCatalog.DICTATION_ID
             )
         return normalizeSelectedActionId(raw, available)
     }
@@ -150,9 +150,14 @@ internal object BobbyContentPreferences {
             "summarize" -> "summarize"
             "sharpen" -> "sharpen"
             "ask" -> "ask"
+            BobbyActionCatalog.DICTATION_ID -> BobbyActionCatalog.DICTATION_ID
             else -> selectedId?.trim()
         }
-        return availableActions.firstOrNull { it.id == normalized }?.id ?: "clean"
+        if (normalized == BobbyActionCatalog.DICTATION_ID) return BobbyActionCatalog.DICTATION_ID
+        // A Type that has since been deleted or hidden falls back to plain
+        // dictation rather than silently applying a different Type's prompt.
+        return availableActions.firstOrNull { it.id == normalized }?.id
+            ?: BobbyActionCatalog.DICTATION_ID
     }
 
     private fun parseArray(raw: String?): JSONArray? {

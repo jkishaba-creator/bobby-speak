@@ -41,11 +41,22 @@ internal object BobbyDictationTransform {
         outcome(raw, result).text
 }
 
+/**
+ * Resolves what to run over a finished take.
+ *
+ * With no Type selected this is [BobbyActionCatalog.dictation] — the same
+ * grammar pass the desktop extension applies to plain dictation — not
+ * [BobbyActionCatalog.clean], which is a Type the user opts into.
+ */
 internal fun selectActionForDictation(
     selectedId: String?,
     actions: List<BobbyTextAction>
-): BobbyTextAction =
-    actions.firstOrNull { it.id == selectedId } ?: BobbyActionCatalog.clean
+): BobbyTextAction {
+    if (selectedId == null || selectedId == BobbyActionCatalog.DICTATION_ID) {
+        return BobbyActionCatalog.dictation
+    }
+    return actions.firstOrNull { it.id == selectedId } ?: BobbyActionCatalog.dictation
+}
 
 internal fun resolveDictationSelection(
     selectedId: String?,

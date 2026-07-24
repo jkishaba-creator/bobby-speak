@@ -114,36 +114,30 @@ class CloudflareClient(
         }
     }
 
-    fun polish(
-        credentials: CloudflareCredentials,
-        text: String,
-        tone: String = DEFAULT_TONE_ID
-    ): CloudflareResult<String> =
-        runTextRequest(credentials, text, systemPromptForTone(tone))
-
-    fun runAction(
-        credentials: CloudflareCredentials,
-        text: String,
-        action: String
-    ): CloudflareResult<String> {
-        val resolved = BobbyActionCatalog.builtIns.firstOrNull {
-            it.id.equals(action, ignoreCase = true) ||
-                it.label.equals(action, ignoreCase = true)
-        } ?: BobbyActionCatalog.clean
-        return runAction(credentials, text, resolved, ImeTone.NONE)
-    }
-
     fun runAction(
         credentials: CloudflareCredentials,
         text: String,
         action: BobbyTextAction,
         tone: ImeTone
-    ): CloudflareResult<String> =
-        runTextRequest(
+    ): CloudflareResult<String> {
+        val result = runTextRequest(
             credentials,
             text,
             BobbyActionCatalog.systemPrompt(action, tone)
         )
+
+        // The length guard belongs to plain dictation only: a corrected
+        // sentence should stay about the same size, whereas Summarize is
+        // supposed to come back far shorter. When the model rambles or
+        // truncates, quietly keep what the user actually said — the extension
+        // does the same, and it is not worth an error message.
+        if (action.id != BobbyActionCatalog.DICTATION_ID) return result
+        return when (result) {
+            is CloudflareResult.Success ->
+                CloudflareResult.Success(acceptPolish(result.value, text) ?: text)
+            is CloudflareResult.Failure -> result
+        }
+    }
 
     private fun runTextRequest(
         credentials: CloudflareCredentials,
@@ -164,11 +158,16 @@ class CloudflareClient(
                 }
             )
         }
-        val body = JSONObject().put("messages", messages)
+        // Matches the extension's request shape so the same words come back as
+        // the same text on both surfaces. Without an explicit temperature the
+        // provider default (~0.6) makes the keyboard noticeably noisier.
+        val body = JSONObject()
+            .put("messages", messages)
+            .put("temperature", TEXT_TEMPERATURE)
 
         return when (val result = runModel(credentials, TEXT_MODEL, body)) {
             is CloudflareResult.Success -> {
-                val polishedText = result.value.optString("response").trim()
+                val polishedText = stripEnclosingQuotes(result.value.optString("response"))
                 if (polishedText.isEmpty()) {
                     CloudflareResult.Failure(
                         CloudflareFailureKind.MALFORMED_RESPONSE,
@@ -180,13 +179,6 @@ class CloudflareClient(
             }
             is CloudflareResult.Failure -> result
         }
-    }
-
-    private fun systemPromptForTone(tone: String): String = when (tone) {
-        TONE_PROFESSIONAL_ID -> TONE_PROFESSIONAL_PROMPT
-        TONE_DIRECT_ID -> TONE_DIRECT_PROMPT
-        TONE_CONFIDENT_ID -> TONE_CONFIDENT_PROMPT
-        else -> TONE_NONE_PROMPT
     }
 
     private fun runModel(
@@ -289,30 +281,8 @@ class CloudflareClient(
         private const val WHISPER_MODEL = "@cf/openai/whisper-large-v3-turbo"
         private const val TEXT_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
 
-        const val DEFAULT_TONE_ID = "None"
-
-        const val TONE_PROFESSIONAL_ID = "Professional"
-        const val TONE_DIRECT_ID = "Direct"
-        const val TONE_CONFIDENT_ID = "Confident"
-
-        private const val TONE_NONE_PROMPT =
-            "Remove filler words, fix grammar and punctuation, and remove voice stutters while " +
-                "keeping natural phrasing."
-        private const val TONE_PROFESSIONAL_PROMPT =
-            "Rewrite the text to be clear, articulate, polished, and professional while " +
-                "preserving the core meaning."
-        private const val TONE_DIRECT_PROMPT =
-            "Rewrite the text to be concise, direct, and to the point without filler or " +
-                "pleasantries."
-        private const val TONE_CONFIDENT_PROMPT =
-            "Rewrite the text to sound confident, decisive, and persuasive."
-
-        private const val ACTION_SUMMARIZE_PROMPT =
-            "Summarize the text in 1-2 key bullet points or concise sentences."
-        private const val ACTION_SHARPEN_PROMPT =
-            "Sharpen the prose to be punchy, clear, and impactful."
-        private const val ACTION_ASK_PROMPT =
-            "Answer or complete the prompt concisely."
+        /** Mirrors the extension's grammar pass (grammar.ts). */
+        private const val TEXT_TEMPERATURE = 0.2
     }
 }
 
