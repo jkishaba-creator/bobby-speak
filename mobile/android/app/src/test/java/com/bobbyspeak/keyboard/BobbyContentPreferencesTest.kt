@@ -83,11 +83,22 @@ class BobbyContentPreferencesTest {
     }
 
     @Test
-    fun `missing selected custom action falls back to clean`() {
+    fun `missing selected custom action falls back to plain dictation`() {
         assertEquals(
-            "clean",
+            BobbyActionCatalog.DICTATION_ID,
             BobbyContentPreferences.normalizeSelectedActionId(
                 "custom-missing",
+                BobbyActionCatalog.builtIns
+            )
+        )
+    }
+
+    @Test
+    fun `plain dictation survives normalization even though it has no pill`() {
+        assertEquals(
+            BobbyActionCatalog.DICTATION_ID,
+            BobbyContentPreferences.normalizeSelectedActionId(
+                BobbyActionCatalog.DICTATION_ID,
                 BobbyActionCatalog.builtIns
             )
         )

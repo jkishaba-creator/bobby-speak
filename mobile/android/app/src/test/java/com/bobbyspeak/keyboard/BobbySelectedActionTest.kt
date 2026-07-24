@@ -32,11 +32,24 @@ class BobbySelectedActionTest {
     }
 
     @Test
-    fun `missing custom selection safely falls back to clean`() {
+    fun `a deleted Type falls back to plain dictation, not another Type`() {
+        // Applying Clean's prompt because the chosen Type vanished would
+        // silently rewrite the user's words in a way they did not ask for.
         assertEquals(
-            "clean",
+            BobbyActionCatalog.DICTATION_ID,
             selectActionForDictation(
                 selectedId = "custom-missing",
+                actions = BobbyActionCatalog.builtIns
+            ).id
+        )
+    }
+
+    @Test
+    fun `no selection means the extension's grammar pass`() {
+        assertEquals(
+            BobbyActionCatalog.DICTATION_ID,
+            selectActionForDictation(
+                selectedId = null,
                 actions = BobbyActionCatalog.builtIns
             ).id
         )
