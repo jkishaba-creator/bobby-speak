@@ -21,9 +21,11 @@ No account, no subscription, no telemetry, no server of ours. Ever.
 - **Streaming** — text appears in the overlay while you're still speaking,
   not after.
 - **Smart formatting** — an optional AI pass punctuates and capitalizes by
-  grammar, so you can just talk without saying "comma". Two providers:
-  Chrome's built-in Gemini Nano (free, on-device) or a Workers AI model on
-  your own Cloudflare account (best quality, works on any machine).
+  grammar, so you can just talk without saying "comma". Three providers:
+  Chrome's built-in Gemini Nano (free, on-device), a Workers AI model on
+  your own Cloudflare account (works on any machine), or `superwhisper/s1-mini`
+  (purpose-built 0.6B text normalizer running 100% in-browser via WebAssembly
+  with lazy loading, or connected to a local runner like Ollama / llama.cpp).
 - **Three speech engines** — Chrome built-in (free, zero setup),
   `@cf/openai/whisper-large-v3-turbo` (best accuracy, batch), or
   `@cf/deepgram/flux` (streaming with smart end-of-phrase detection), the

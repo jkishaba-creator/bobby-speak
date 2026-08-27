@@ -1,6 +1,6 @@
 {
   "name": "bobby-speak",
-  "description": "Voice dictation for the browser \u2014 V2 streaming architecture",
+  "description": "Voice dictation for the browser — V2 streaming architecture",
   "private": true,
   "version": "2.0.0",
   "type": "module",
@@ -25,5 +25,8 @@
     "typescript": "^5.7.0",
     "vitest": "^3.0.0",
     "wxt": "^0.20.0"
+  },
+  "dependencies": {
+    "@wllama/wllama": "^3.6.0"
   }
 }

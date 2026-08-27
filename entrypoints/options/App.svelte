@@ -14,6 +14,13 @@
     SAVED_PROMPT_LIMITS,
     sanitizeSavedPrompt,
   } from "../../src/shared/prompts";
+  import {
+    testS1MiniConnection,
+    ensureS1MiniInBrowser,
+    unloadS1MiniInBrowser,
+    getS1MiniLoadState,
+    type S1LoadState,
+  } from "../../src/ai/s1MiniClient";
   import type { SavedPrompt } from "../../src/shared/types";
 
   const hasChrome =
@@ -23,6 +30,10 @@
   let chipInput = $state("");
   let testStatus = $state("");
   let testOk = $state(false);
+  let testS1Status = $state("");
+  let testS1Ok = $state(false);
+  let s1LoadState: S1LoadState = $state(getS1MiniLoadState());
+  let s1Loading = $state(false);
   let history: Array<{ text: string; ts: number }> = $state([]);
 
   const isMac = navigator.platform.toLowerCase().includes("mac");
@@ -98,6 +109,36 @@
     }
   }
 
+  async function testS1Connection() {
+    testS1Ok = false;
+    testS1Status = "Testing…";
+    const res = await testS1MiniConnection(
+      settings.s1Endpoint,
+      settings.s1ApiKey,
+      settings.s1Model,
+    );
+    if (res.ok) {
+      testS1Status = "Connected ✓";
+      testS1Ok = true;
+    } else {
+      testS1Status = res.error;
+    }
+  }
+
+  async function loadInBrowserModel() {
+    s1Loading = true;
+    await ensureS1MiniInBrowser($state.snapshot(settings), () => {
+      s1LoadState = getS1MiniLoadState();
+    });
+    s1LoadState = getS1MiniLoadState();
+    s1Loading = false;
+  }
+
+  async function unloadInBrowserModel() {
+    await unloadS1MiniInBrowser();
+    s1LoadState = getS1MiniLoadState();
+  }
+
   function clearHistory() {
     if (hasChrome) void chrome.storage.local.remove(["history", "lastTranscript"]);
     history = [];
@@ -115,7 +156,7 @@
       settings.aiPolish = false;
     } else {
       settings.aiPolish = true;
-      settings.polishProvider = choice as "chrome" | "cloudflare";
+      settings.polishProvider = choice as "chrome" | "cloudflare" | "s1-mini";
     }
     persist();
   }
@@ -403,6 +444,7 @@
         { id: "off", name: "Off", hint: "Rule-based cleanup only — fastest, works everywhere" },
         { id: "chrome", name: "On-device (Chrome)", hint: "Free and private, but needs a capable machine + a one-time model download" },
         { id: "cloudflare", name: "Cloudflare", hint: "Best quality on any machine — uses your Cloudflare account (same as the engines above)" },
+        { id: "s1-mini", name: "s1-mini (superwhisper)", hint: "Specialized 0.6B speech normalizer (superwhisper/s1-mini) via local or remote endpoint" },
       ] as opt (opt.id)}
         <button
           class="flex w-full items-center justify-between gap-3.5 border-b border-line py-3 text-left last:border-b-0"
@@ -447,6 +489,188 @@
               formatting.
             </p>
           {/if}
+        </div>
+      {/if}
+
+      {#if polishChoice === "s1-mini"}
+        <div class="mt-1 border-t border-line pt-1">
+          <!-- Execution Mode Toggle -->
+          <div class="flex items-center justify-between gap-3.5 border-b border-line py-3">
+            <span>
+              <span class="font-semibold">Execution mode</span>
+              <span class="mt-0.5 block text-[12.5px] text-grey">
+                {settings.s1ExecutionMode === "in-browser"
+                  ? "Runs 100% locally on-device in WebAssembly — zero servers needed"
+                  : "Connect to Ollama, llama.cpp, or remote OpenAI-compatible server"}
+              </span>
+            </span>
+            <div class="flex items-center gap-1 rounded-xl border border-line bg-face p-1">
+              <button
+                class="rounded-lg px-2.5 py-1 text-[12px] font-semibold transition-colors"
+                class:bg-accent={settings.s1ExecutionMode === "in-browser"}
+                class:text-white={settings.s1ExecutionMode === "in-browser"}
+                class:text-grey={settings.s1ExecutionMode !== "in-browser"}
+                onclick={() => { settings.s1ExecutionMode = "in-browser"; persist(); }}
+              >In-browser</button>
+              <button
+                class="rounded-lg px-2.5 py-1 text-[12px] font-semibold transition-colors"
+                class:bg-accent={settings.s1ExecutionMode === "custom-endpoint"}
+                class:text-white={settings.s1ExecutionMode === "custom-endpoint"}
+                class:text-grey={settings.s1ExecutionMode !== "custom-endpoint"}
+                onclick={() => { settings.s1ExecutionMode = "custom-endpoint"; persist(); }}
+              >Custom endpoint</button>
+            </div>
+          </div>
+
+          {#if settings.s1ExecutionMode === "in-browser"}
+            <!-- In-browser controls: download, cache, lazy load, auto-unload -->
+            <div class="border-b border-line py-3">
+              <div class="flex items-center justify-between gap-3.5">
+                <div>
+                  <span class="font-semibold">Model status</span>
+                  <span class="mt-0.5 block text-[12.5px] text-grey">
+                    {s1LoadState.message}
+                  </span>
+                </div>
+                <div class="flex items-center gap-2">
+                  {#if s1LoadState.status === "loaded"}
+                    <button class="pillbtn" onclick={unloadInBrowserModel}>
+                      Unload from RAM
+                    </button>
+                  {:else}
+                    <button
+                      class="pillbtn pillbtn-dark"
+                      disabled={s1Loading}
+                      onclick={loadInBrowserModel}
+                    >
+                      {s1Loading ? "Loading…" : "Load model"}
+                    </button>
+                  {/if}
+                </div>
+              </div>
+              {#if s1LoadState.status === "downloading"}
+                <div class="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-face">
+                  <div
+                    class="h-full bg-accent transition-all duration-200"
+                    style={"width: " + s1LoadState.progress + "%"}
+                  ></div>
+                </div>
+              {/if}
+            </div>
+
+            <label class="flex items-center justify-between gap-3.5 border-b border-line py-3">
+              <span>
+                <span class="font-semibold">Auto-unload idle timer</span>
+                <span class="mt-0.5 block text-[12.5px] text-grey">
+                  Frees browser memory after dictation ends
+                </span>
+              </span>
+              <select
+                class="rounded-xl border border-line bg-face px-3 py-1.5 text-[13.5px]"
+                bind:value={settings.s1AutoUnloadMinutes} onchange={persist}
+              >
+                <option value={1}>1 minute</option>
+                <option value={2}>2 minutes (default)</option>
+                <option value={5}>5 minutes</option>
+                <option value={0}>Never (keep in RAM)</option>
+              </select>
+            </label>
+          {:else}
+            <!-- Custom Endpoint Inputs -->
+            <label class="flex items-center justify-between gap-3.5 border-b border-line py-3">
+              <span>
+                <span class="font-semibold">Endpoint URL</span>
+                <span class="mt-0.5 block text-[12.5px] text-grey">
+                  Local runner (Ollama, llama.cpp, LM Studio) or Hugging Face endpoint
+                </span>
+              </span>
+              <input
+                class="w-[260px] max-w-[50vw] rounded-xl border border-line bg-face px-3 py-1.5 text-[13.5px]"
+                placeholder="http://localhost:11434/v1" spellcheck="false"
+                bind:value={settings.s1Endpoint} onchange={persist}
+              />
+            </label>
+
+            <label class="flex items-center justify-between gap-3.5 border-b border-line py-3">
+              <span>
+                <span class="font-semibold">Model name</span>
+                <span class="mt-0.5 block text-[12.5px] text-grey">Model ID served on your endpoint</span>
+              </span>
+              <input
+                class="w-[260px] max-w-[50vw] rounded-xl border border-line bg-face px-3 py-1.5 text-[13.5px]"
+                placeholder="superwhisper/s1-mini" spellcheck="false"
+                bind:value={settings.s1Model} onchange={persist}
+              />
+            </label>
+
+            <label class="flex items-center justify-between gap-3.5 border-b border-line py-3">
+              <span>
+                <span class="font-semibold">API key / Token</span>
+                <span class="mt-0.5 block text-[12.5px] text-grey">Optional — for Hugging Face or authenticated proxies</span>
+              </span>
+              <input
+                type="password"
+                class="w-[260px] max-w-[50vw] rounded-xl border border-line bg-face px-3 py-1.5 text-[13.5px]"
+                placeholder="Bearer token (optional)"
+                bind:value={settings.s1ApiKey} onchange={persist}
+              />
+            </label>
+
+            <div class="flex items-center justify-between gap-3.5 border-b border-line py-3">
+              <span>
+                <span class="font-semibold">Endpoint status</span>
+                <span class="mt-0.5 block text-[12.5px] font-semibold" class:text-green-700={testS1Ok}>
+                  {testS1Status}
+                </span>
+              </span>
+              <button class="pillbtn" onclick={testS1Connection}>Test endpoint</button>
+            </div>
+          {/if}
+
+          <!-- Shared formatting controls: Styling, Structure, Context -->
+          <label class="flex items-center justify-between gap-3.5 border-b border-line py-3">
+            <span>
+              <span class="font-semibold">Default Styling</span>
+              <span class="mt-0.5 block text-[12.5px] text-grey">Register and punctuation density</span>
+            </span>
+            <select
+              class="rounded-xl border border-line bg-face px-3 py-1.5 text-[13.5px]"
+              bind:value={settings.s1Styling} onchange={persist}
+            >
+              <option value="casual">Casual</option>
+              <option value="semi-casual">Semi-casual</option>
+              <option value="semi-formal">Semi-formal</option>
+              <option value="formal">Formal</option>
+            </select>
+          </label>
+
+          <label class="flex items-center justify-between gap-3.5 border-b border-line py-3">
+            <span>
+              <span class="font-semibold">Structure</span>
+              <span class="mt-0.5 block text-[12.5px] text-grey">Prose or Markdown bullet lists</span>
+            </span>
+            <select
+              class="rounded-xl border border-line bg-face px-3 py-1.5 text-[13.5px]"
+              bind:value={settings.s1Structure} onchange={persist}
+            >
+              <option value="prose">Prose</option>
+              <option value="lists">Lists</option>
+            </select>
+          </label>
+
+          <label class="flex items-center justify-between gap-3.5 py-3">
+            <span>
+              <span class="font-semibold">Context</span>
+              <span class="mt-0.5 block text-[12.5px] text-grey">General dictation or Email formatting</span>
+            </span>
+            <select
+              class="rounded-xl border border-line bg-face px-3 py-1.5 text-[13.5px]"
+              bind:value={settings.s1Context} onchange={persist}
+            >
+              <option value="general">General</option>
+              <option value="email">Email</option>
+            </select>
+          </label>
         </div>
       {/if}
     </section>

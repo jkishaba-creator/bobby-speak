@@ -42,14 +42,28 @@ export interface SavedPrompt {
   text: string;
 }
 
+export type S1Styling = "casual" | "semi-casual" | "semi-formal" | "formal";
+export type S1Structure = "prose" | "lists";
+export type S1Context = "general" | "email";
+export type S1ExecutionMode = "in-browser" | "custom-endpoint";
+
 export interface Settings {
   engine: EngineId;
   language: string;
   removeFillers: boolean;
   spokenPunctuation: boolean;
   aiPolish: boolean;
-  polishProvider: "chrome" | "cloudflare";
+  polishProvider: "chrome" | "cloudflare" | "s1-mini";
   cfTextModel: string;
+  s1ExecutionMode: S1ExecutionMode;
+  s1GgufUrl: string;
+  s1AutoUnloadMinutes: number;
+  s1Endpoint: string;
+  s1ApiKey: string;
+  s1Model: string;
+  s1Styling: S1Styling;
+  s1Structure: S1Structure;
+  s1Context: S1Context;
   customWords: string[];
   historyLimit: number;
   cfAccountId: string;
@@ -75,6 +89,16 @@ export const DEFAULT_SETTINGS: Settings = {
   aiPolish: true,
   polishProvider: "chrome",
   cfTextModel: "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+  s1ExecutionMode: "in-browser",
+  s1GgufUrl:
+    "https://huggingface.co/superwhisper/s1-mini-GGUF/resolve/main/s1-mini-Q4_K_M.gguf",
+  s1AutoUnloadMinutes: 2,
+  s1Endpoint: "http://localhost:11434/v1",
+  s1ApiKey: "",
+  s1Model: "superwhisper/s1-mini",
+  s1Styling: "semi-formal",
+  s1Structure: "prose",
+  s1Context: "general",
   customWords: [],
   historyLimit: 25,
   cfAccountId: "",
