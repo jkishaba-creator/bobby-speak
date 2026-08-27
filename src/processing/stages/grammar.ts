@@ -1,10 +1,12 @@
-// Async stage: AI grammar/punctuation polish. Two interchangeable backends,
+// Async stage: AI grammar/punctuation polish. Three interchangeable backends,
 // chosen by settings.polishProvider:
 //
 //   "chrome"     — Chrome's built-in Gemini Nano (free, on-device, but needs
 //                  a capable machine and a one-time model download)
 //   "cloudflare" — a Workers AI text model on the user's own account (works
 //                  on ANY machine; the same credentials as the CF ASR engines)
+//   "s1-mini"    — superwhisper/s1-mini speech normalizer (dedicated 0.6B model
+//                  for ASR transcripts, hosted locally or via remote API)
 //
 // This is where "you don't have to say comma" comes from: the model reads the
 // whole transcript and punctuates it by grammar. Finals only — too slow for
@@ -13,6 +15,7 @@
 
 import type { Settings } from "../../shared/types";
 import { runCloudflareModel } from "../../ai/cloudflareClient";
+import { runS1MiniModel, warmUpS1MiniInBrowser } from "../../ai/s1MiniClient";
 import type { AsyncStage } from "../processor";
 
 const SYSTEM_PROMPT =
@@ -86,8 +89,15 @@ async function ensureSession() {
 
 /** Warm the on-device model up while the user is still speaking. */
 export function warmUpGrammar(settings: Settings): void {
-  if (settings.aiPolish !== false && settings.polishProvider === "chrome") {
-    void ensureSession().catch(() => {});
+  if (settings.aiPolish !== false) {
+    if (settings.polishProvider === "chrome") {
+      void ensureSession().catch(() => {});
+    } else if (
+      settings.polishProvider === "s1-mini" &&
+      settings.s1ExecutionMode === "in-browser"
+    ) {
+      warmUpS1MiniInBrowser(settings);
+    }
   }
 }
 
@@ -135,6 +145,19 @@ async function polishCloudflare(
   }
 }
 
+// ------------------------------------------------------------- s1-mini (superwhisper)
+
+async function polishS1Mini(
+  text: string,
+  settings: Settings,
+): Promise<string | null> {
+  try {
+    return await withTimeout(runS1MiniModel(text, settings), CLOUD_BUDGET_MS);
+  } catch {
+    return null;
+  }
+}
+
 // ------------------------------------------------------------- the stage
 
 export const grammarStage: AsyncStage = {
@@ -142,6 +165,9 @@ export const grammarStage: AsyncStage = {
   appliesTo: (_kind, ctx) => ctx.settings.aiPolish !== false,
   async run(text, ctx) {
     if (!text.trim()) return null;
+    if (ctx.settings.polishProvider === "s1-mini") {
+      return polishS1Mini(text, ctx.settings);
+    }
     return ctx.settings.polishProvider === "cloudflare"
       ? polishCloudflare(text, ctx.settings)
       : polishNano(text);

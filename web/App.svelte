@@ -782,12 +782,13 @@
         {#each [
           { id: "off", name: "Off", hint: "Rule-based cleanup only" },
           { id: "cloudflare", name: "Cloudflare", hint: "Best quality · uses the keys above" },
+          { id: "s1-mini", name: "s1-mini", hint: "Dedicated 0.6B speech normalizer (superwhisper/s1-mini)" },
         ] as opt (opt.id)}
           <button
             class="flex w-full items-center justify-between gap-3 border-b border-line py-3 text-left last:border-b-0"
             onclick={() => {
               if (opt.id === "off") settings.aiPolish = false;
-              else { settings.aiPolish = true; settings.polishProvider = "cloudflare"; }
+              else { settings.aiPolish = true; settings.polishProvider = opt.id as "cloudflare" | "s1-mini"; }
               persist();
             }}
           >
@@ -796,12 +797,83 @@
               <span class="mt-0.5 block text-[12.5px] text-grey">{opt.hint}</span>
             </span>
             <span class="grid h-5 w-5 shrink-0 place-items-center rounded-full border-[1.5px] border-line bg-face">
-              {#if (settings.aiPolish === false ? "off" : "cloudflare") === opt.id}
+              {#if (settings.aiPolish === false ? "off" : settings.polishProvider) === opt.id}
                 <span class="h-2 w-2 rounded-full bg-accent"></span>
               {/if}
             </span>
           </button>
         {/each}
+
+        {#if settings.aiPolish !== false && settings.polishProvider === "s1-mini"}
+          <div class="mt-2 border-t border-line pt-2">
+            <div class="flex items-center justify-between border-b border-line py-2">
+              <span class="text-[13px] font-semibold">Mode</span>
+              <div class="flex items-center gap-1 rounded-xl border border-line bg-face p-0.5">
+                <button
+                  class="rounded-lg px-2.5 py-1 text-[11px] font-semibold transition-colors"
+                  class:bg-accent={settings.s1ExecutionMode === "in-browser"}
+                  class:text-white={settings.s1ExecutionMode === "in-browser"}
+                  class:text-grey={settings.s1ExecutionMode !== "in-browser"}
+                  onclick={() => { settings.s1ExecutionMode = "in-browser"; persist(); }}
+                >In-browser</button>
+                <button
+                  class="rounded-lg px-2.5 py-1 text-[11px] font-semibold transition-colors"
+                  class:bg-accent={settings.s1ExecutionMode === "custom-endpoint"}
+                  class:text-white={settings.s1ExecutionMode === "custom-endpoint"}
+                  class:text-grey={settings.s1ExecutionMode !== "custom-endpoint"}
+                  onclick={() => { settings.s1ExecutionMode = "custom-endpoint"; persist(); }}
+                >Custom endpoint</button>
+              </div>
+            </div>
+
+            {#if settings.s1ExecutionMode === "custom-endpoint"}
+              <label class="block border-b border-line py-2">
+                <span class="text-[13px] font-semibold">Endpoint URL</span>
+                <input
+                  class="mt-1 w-full rounded-xl border border-line bg-face px-3 py-2 text-[15px]"
+                  placeholder="http://localhost:11434/v1"
+                  bind:value={settings.s1Endpoint} onchange={persist}
+                />
+              </label>
+              <label class="block border-b border-line py-2">
+                <span class="text-[13px] font-semibold">Model name</span>
+                <input
+                  class="mt-1 w-full rounded-xl border border-line bg-face px-3 py-2 text-[15px]"
+                  placeholder="superwhisper/s1-mini"
+                  bind:value={settings.s1Model} onchange={persist}
+                />
+              </label>
+              <label class="block border-b border-line py-2">
+                <span class="text-[13px] font-semibold">API key / Token</span>
+                <input
+                  type="password"
+                  class="mt-1 w-full rounded-xl border border-line bg-face px-3 py-2 text-[15px]"
+                  placeholder="Bearer token (optional)"
+                  bind:value={settings.s1ApiKey} onchange={persist}
+                />
+              </label>
+            {:else}
+              <div class="border-b border-line py-2.5">
+                <span class="text-[12.5px] text-grey">
+                  Runs 100% locally via WebAssembly on-device. The ~460 MB GGUF model is lazily loaded and cached in your browser.
+                </span>
+              </div>
+            {/if}
+
+            <label class="flex items-center justify-between py-2.5">
+              <span class="text-[13px] font-semibold">Styling</span>
+              <select
+                class="rounded-xl border border-line bg-face px-3 py-1.5 text-[14px]"
+                bind:value={settings.s1Styling} onchange={persist}
+              >
+                <option value="casual">Casual</option>
+                <option value="semi-casual">Semi-casual</option>
+                <option value="semi-formal">Semi-formal</option>
+                <option value="formal">Formal</option>
+              </select>
+            </label>
+          </div>
+        {/if}
       </section>
 
       <!-- Actions: tone, hide/reorder, and custom one-tap chips -->
